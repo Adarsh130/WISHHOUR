@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import confetti from "canvas-confetti";
-import { createClient } from "@supabase/supabase-js";
+import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 import {
   Heart,
   PartyPopper,
@@ -121,10 +121,7 @@ export default function Spotlight({
     if (show?.phase !== "live") return;
     burst("confetti");
     if (demo) return;
-    const d = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    );
+    const d = createSupabaseBrowserClient();
     const channel = d
       .channel("spotlight-" + slug, { config: { private: true } })
       .on("broadcast", { event: "reaction" }, ({ payload }) => {

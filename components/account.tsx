@@ -1,101 +1,52 @@
 "use client";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import ShareLink from "./ShareLink";
 import { api, message, pay } from "./client";
 import { when, money } from "@/lib/common";
+import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 export function Login() {
-  const [email, E] = useState(""),
-    [code, C] = useState(""),
-    [sent, S] = useState(false),
-    [error, F] = useState(""),
-    [busy, B] = useState(false);
-  const [wait, setWait] = useState(0);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
-    const tick = () => setWait(Math.max(0, Math.ceil((Number(localStorage.getItem("wishhour-email-retry")) - Date.now()) / 1000)));
-    tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
+    if (new URLSearchParams(location.search).has("expired"))
+      setError("Sign-in didn’t finish. Please try again with Google.");
   }, []);
-  function pauseSend(seconds: number) {
-    localStorage.setItem("wishhour-email-retry", String(Date.now() + seconds * 1000));
-    setWait(seconds);
-  }
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    F("");
-    B(true);
+  async function signInWithGoogle() {
+    setError("");
+    setBusy(true);
     try {
-      if (!sent) {
-        await api("login", { email });
-        pauseSend(60);
-        S(true);
-      } else {
-        await api("verify", { email, code });
-        if (new URLSearchParams(location.search).get("next") === "booking") {
-          const raw = sessionStorage.getItem("wishhour-choice");
-          if (raw) {
-            const b = await api("reserve", JSON.parse(raw));
-            sessionStorage.removeItem("wishhour-choice");
-            location.assign("/checkout/" + b.id);
-            return;
-          }
-        }
-        location.assign("/dashboard");
-      }
+      const supabase = createSupabaseBrowserClient();
+      const next = new URLSearchParams(location.search).get("next");
+      const redirectTo = new URL("/auth/callback", location.origin);
+      if (next) redirectTo.searchParams.set("next", next);
+      const { error: authError } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: redirectTo.toString() },
+      });
+      if (authError) throw authError;
     } catch (e) {
-      if (!sent && (e as {retryAfter?:number}).retryAfter) pauseSend((e as {retryAfter:number}).retryAfter);
-      F(message(e));
+      setError(message(e));
     } finally {
-      B(false);
+      setBusy(false);
     }
   }
   return (
-    <form className="panel form narrow" onSubmit={submit}>
+    <div className="panel form narrow">
       <p>
-        {sent
-          ? "Open the sign-in link sent to " + email + " in this browser. If your email contains a code, enter it below."
-          : "Use your email to book a spotlight and manage your celebrations."}
+        Sign in with Google to book a spotlight and manage your celebrations.
       </p>
-      <label>
-        Email address
-        <input
-          type="email"
-          value={email}
-          required
-          readOnly={sent}
-          onChange={(e) => E(e.target.value)}
-        />
-      </label>
-      {sent && (
-        <label>
-          Sign-in code
-          <input
-            autoComplete="one-time-code"
-            inputMode="numeric"
-            required
-            value={code}
-            onChange={(e) => C(e.target.value)}
-          />
-        </label>
-      )}
-      <button className="btn primary" disabled={busy || (!sent && wait > 0)}>
-        {sent ? "Verify code" : wait > 0 ? "Retry in " + Math.floor(wait/60) + ":" + String(wait%60).padStart(2,"0") : "Email me a sign-in link"}
+      <button
+        type="button"
+        className="btn primary"
+        disabled={busy}
+        onClick={signInWithGoogle}
+      >
+        {busy ? "Opening Google…" : "Continue with Google"}
       </button>
-      {!sent && <button type="button" disabled={!email} onClick={()=>{S(true);F("")}}>I already have a code</button>}
-      {sent && (
-        <button
-          type="button"
-          onClick={() => {
-            S(false);
-            C("");
-          }}
-        >
-          Change email or resend
-        </button>
-      )}
-      <p role="alert">{error}</p>
+      {error && <p role="alert">{error}</p>}
       <Link href="/#book">Back to calendar</Link>
-    </form>
+    </div>
   );
 }
 export function Dashboard({ id }: { id?: string }) {
@@ -108,10 +59,9 @@ export function Dashboard({ id }: { id?: string }) {
     try {
       const x = await api("dashboard");
       D(x);
-      N(Date.now());
-      F("");
+      N(x.now);
     } catch (e) {
-      if ((e as any).status === 401) location.replace("/login");
+      if ((e as any).status === 401) location.replace("/login?next=" + encodeURIComponent(location.pathname));
       else F(message(e));
     }
   }
@@ -119,14 +69,17 @@ export function Dashboard({ id }: { id?: string }) {
     setVerifying(sessionStorage.getItem("wishhour-verifying"));
     refresh();
     const t = setInterval(refresh, id ? 3500 : 30000);
-    const tick = setInterval(() => N(Date.now()), 1000);
+    const tick = setInterval(() => N(previous => previous + 1000), 1000);
+    window.addEventListener("focus", refresh);
     return () => {
       clearInterval(t);
       clearInterval(tick);
+      window.removeEventListener("focus", refresh);
     };
   }, [id]);
   async function run(fn: () => Promise<void>) {
     B(true);
+    F("");
     try {
       await fn();
     } catch (e) {
@@ -139,7 +92,7 @@ export function Dashboard({ id }: { id?: string }) {
     <div className="form">
       {error && (
         <p className="error" role="alert">
-          {error}
+          {error} <button onClick={() => { F(""); void refresh(); }}>Refresh bookings</button>
         </p>
       )}
       {!data && !error && <p>Loading your bookings…</p>}
@@ -151,7 +104,7 @@ export function Dashboard({ id }: { id?: string }) {
             <button
               onClick={() =>
                 run(async () => {
-                  await api("logout", {});
+                  await fetch("/auth/signout", { method: "POST" });
                   location.assign("/");
                 })
               }
@@ -175,11 +128,18 @@ export function Dashboard({ id }: { id?: string }) {
           {data.bookings
             .filter((b: any) => !id || b.id === id)
             .map((b: any) => {
+              const start = Date.parse(b.starts_at);
+              const end = Date.parse(b.ends_at);
+              const ended = now >= end;
+              const memoryEnd = end + 7 * 86400000;
+              const expiredMemory = !b.memory && now >= memoryEnd;
+              const editable = now < start - 7200000;
+              const deadline = Math.min(Date.parse(b.starts_at), Date.parse(b.expires_at));
               const held =
-                  b.status === "held" && Date.parse(b.expires_at) > now,
+                  b.status === "held" && deadline > now,
                 remaining = Math.max(
                   0,
-                  Math.ceil((Date.parse(b.expires_at) - now) / 1000),
+                  Math.ceil((deadline - now) / 1000),
                 );
               return (
                 <article className="panel form" key={b.id}>
@@ -191,6 +151,9 @@ export function Dashboard({ id }: { id?: string }) {
                     {(Date.parse(b.ends_at) - Date.parse(b.starts_at)) / 60000}{" "}
                     minutes · {money(b.amount)}{b.is_demo && " demo price · ₹0 charged"}
                   </p>
+                  {(b.status === "expired" || (b.status === "held" && !held)) && (
+                    <Link className="btn light" href="/book">Hold expired · choose another hour</Link>
+                  )}
                   {held && verifying === b.id && (
                     <p role="status">
                       Payment submitted. Waiting for Razorpay’s verified
@@ -209,7 +172,14 @@ export function Dashboard({ id }: { id?: string }) {
                         onClick={() =>
                           run(async () => {
                             const result = await api("checkout", { id:b.id });
-                            if(result.demo){if(Date.parse(b.starts_at)-Date.now()>7200000){location.assign("/edit/"+b.id);return;}await refresh();return;}
+                            if (result.demo) {
+                              if (Date.parse(b.starts_at) - now > 7200000) {
+                                location.replace("/edit/" + b.id);
+                                return;
+                              }
+                              await refresh();
+                              return;
+                            }
                             await pay(result, () => {
                               sessionStorage.setItem(
                                 "wishhour-verifying",
@@ -227,38 +197,36 @@ export function Dashboard({ id }: { id?: string }) {
                   )}
                   {b.status === "confirmed" && b.pages && (
                     <>
-                      <div className="buttons">
-                        {now < Date.parse(b.starts_at) - 7200000 && (
-                          <Link className="btn primary" href={"/edit/" + b.id}>
-                            Add photos & birthday wish
-                          </Link>
-                        )}
-                        <Link
-                          className="btn light"
-                          href={"/live/" + b.pages.slug}
-                        >
-                          Open spotlight
-                        </Link>
-                      </div>
-                      <label>
-                        Private live link
-                        <input
-                          readOnly
-                          onFocus={(e) => e.target.select()}
-                          value={location.origin + "/live/" + b.pages.slug}
-                        />
-                      </label>
-                      {now<Date.parse(b.ends_at)&&<Link href={"/wish/"+b.pages.guest_slug}>Open guest photo & wish form →</Link>}
-                      <label>
-                        Guest contribution link
-                        <input
-                          readOnly
-                          onFocus={(e) => e.target.select()}
-                          value={
-                            location.origin + "/wish/" + b.pages.guest_slug
-                          }
-                        />
-                      </label>
+                      {b.pages.hidden ? (
+                        <p>This spotlight is currently unavailable for sharing.</p>
+                      ) : expiredMemory ? (
+                        <p>The seven-day memory has ended. Sharing is closed.</p>
+                      ) : (
+                        <>
+                          <div className="booking-next">
+                            <h3>{b.pages.name || "Birthday spotlight"}</h3>
+                            <p>{ended
+                              ? b.memory ? "Permanent memory" : "Memory available until " + when(new Date(memoryEnd).toISOString())
+                              : now >= start ? "Live now · Guest wishes close at " + when(b.ends_at)
+                              : editable ? "Edit until " + when(new Date(start - 7200000).toISOString())
+                              : "Editing is closed. Guests can still send photos and wishes."}</p>
+                            {!ended && b.pages.name && <p>Birthday message · {b.pages.status === "pending" ? "Awaiting review" : b.pages.status}. Photos are reviewed separately.</p>}
+                            {editable && (
+                              <Link className="btn primary" href={"/edit/" + b.id}>
+                                {b.pages.name ? "Edit photos & birthday wish" : "Add photos & birthday wish"}
+                              </Link>
+                            )}
+                          </div>
+                          <div className="share-grid">
+                            <ShareLink path={"/live/" + b.pages.slug}
+                              title={ended ? "Open memory" : "Open private spotlight"}
+                              hint={ended ? "Share the saved celebration." : "Send to the birthday person. The show starts automatically."}/>
+                            {!ended && <ShareLink path={"/wish/" + b.pages.guest_slug}
+                              title="Open guest wish form"
+                              hint="Invite friends to add a photo and wish before the show ends."/>}
+                          </div>
+                        </>
+                      )}
                       {Date.parse(b.starts_at) - now >= 86400000 && (
                         <button
                           disabled={busy}

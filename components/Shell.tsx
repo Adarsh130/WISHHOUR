@@ -16,6 +16,7 @@ export function Nav() {
       <div className="wrap nav">
         <Brand />
         <nav>
+          <Link href="/#book">Book an hour</Link>
           <Link href="/studio">Photos & wishes</Link>
           <Link href="/#how">How it works</Link>
           <Link href="/#pricing">Pricing</Link>

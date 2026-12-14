@@ -2,11 +2,15 @@ begin;
 do $$
 declare
   buyer_id uuid := gen_random_uuid();
-  t timestamptz := (date_trunc('day',now() at time zone 'Asia/Kolkata') + interval '240 days 9 hours') at time zone 'Asia/Kolkata';
+  t timestamptz := (date_trunc('day',now() at time zone 'Asia/Kolkata') + interval '5 days 9 hours') at time zone 'Asia/Kolkata';
   b bookings;
 begin
   insert into auth.users(id) values(buyer_id);
-  b := reserve_demo(buyer_id,t,75,false,false,false,slot_quote(t,75,false,false,false));
+  b := hold_demo_slot(buyer_id,t);
+  if not b.is_demo or b.status <> 'held' or b.ends_at <> t + interval '1 hour'
+    or b.expires_at < now() + interval '19 minutes'
+    or has_function_privilege('authenticated','public.hold_demo_slot(uuid,timestamptz)','execute')
+  then raise exception 'Invalid hourly demo hold'; end if;
   perform complete_demo_checkout(b.id,buyer_id);
   perform complete_demo_checkout(b.id,buyer_id);
   if not exists(select from bookings where id=b.id and is_demo and status='confirmed')

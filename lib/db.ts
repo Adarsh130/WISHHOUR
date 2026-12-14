@@ -1,29 +1,13 @@
 import "server-only";
-import { createClient } from "@supabase/supabase-js";
-import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
+import { isVerifiedOwner } from "./admin-access";
+import type { User } from "@supabase/supabase-js";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 export function db() {
-  return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { persistSession: false, autoRefreshToken: false } },
-  );
+  return createSupabaseAdminClient();
 }
 export async function session() {
-  const jar = await cookies();
-  return createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll: () => jar.getAll(),
-        setAll(items) {
-          for (const { name, value, options } of items)
-            jar.set(name, value, options);
-        },
-      },
-    },
-  );
+  return createSupabaseServerClient();
 }
 export class HttpError extends Error {
   constructor(
@@ -41,15 +25,25 @@ export async function user() {
   const { data } = await (await session()).auth.getUser();
   return data.user ?? deny(401, "Sign in to continue.");
 }
-export async function admin() {
-  const u = await user();
-  const { data } = await db()
-    .from("users")
-    .select("is_admin")
+export async function hasAdminAccess(u: User) {
+  if (!isVerifiedOwner(u)) return false;
+  const { data, error } = await db()
+    .from("profiles")
+    .select("role")
     .eq("id", u.id)
     .single();
-  if (!data?.is_admin) deny(403, "Admin access required.");
+  return !error && data?.role === "admin";
+}
+export async function admin() {
+  const u = await user();
+  if (!(await hasAdminAccess(u))) deny(403, "Admin access required.");
   return u;
+}
+export async function requireUser() {
+  return user();
+}
+export async function requireAdmin() {
+  return admin();
 }
 export function checked<T>({
   data,

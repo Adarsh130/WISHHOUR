@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Nav, Footer } from "@/components/Shell";
 import Calendar from "@/components/Calendar";
+import { demoCheckout } from "@/lib/common";
 import { db } from "@/lib/db";
 export const dynamic = "force-dynamic";
 export default async function Home() {
@@ -21,7 +22,11 @@ export default async function Home() {
   if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
     const d = db();
     const [p, f] = await Promise.all([
-      d.from("pricing").select("base").single(),
+      d
+        .from("settings")
+        .select("value")
+        .eq("key", "booking_base_price_paise")
+        .maybeSingle(),
       d
         .from("pages")
         .select("name,slug,bookings!inner(status,starts_at,ends_at,feature)")
@@ -33,7 +38,8 @@ export default async function Home() {
         .gt("bookings.ends_at", new Date().toISOString())
         .limit(3),
     ]);
-    base = p.data?.base ?? base;
+    if (typeof p.data?.value === "number" && p.data.value > 0)
+      base = p.data.value;
     features = f.data ?? [];
   }
   return (
@@ -67,8 +73,8 @@ export default async function Home() {
               </div>
               <Link className="studio-entry" href="/studio"><ImagePlus size={17}/> Add photos & write a wish <ArrowRight size={14}/></Link>
               <div className="hero-note">
-                <Clock3 size={14} /> From ₹{base / 100} per hour <i /> Made for
-                sharing
+                <Clock3 size={14} /> From ₹{base / 100} per hour <i />
+                {demoCheckout ? "Demo · ₹0 charged" : "Made for sharing"}
               </div>
             </div>
             <Link
@@ -129,7 +135,7 @@ export default async function Home() {
               [
                 CalendarDays,
                 "Book their time",
-                "Pick an IST start time and the duration of their spotlight.",
+                "Choose a one-hour slot in IST. Book more than two hours ahead to add your own photos and message.",
               ],
               [
                 ImagePlus,
@@ -169,7 +175,7 @@ export default async function Home() {
             <h2>One hour, from ₹{base / 100}.</h2>
             <p>
               Includes 15 photos, guest wishes, music and a seven-day memory.
-              Weekend and peak rates appear in your quote.
+              The calendar shows weekend pricing before you book.
             </p>
           </div>
           <Link className="btn primary" href="#book">
@@ -186,11 +192,11 @@ export default async function Home() {
             ],
             [
               "When can I edit the page?",
-              "After payment confirmation, you can edit until two hours before the booked start. Guest wishes stay open until the celebration ends.",
+              "After booking confirmation, you can edit until two hours before the booked start. Guest wishes stay open until the celebration ends.",
             ],
             [
               "What happens after the spotlight?",
-              "Your private link becomes a read-only memory for seven days. Choose permanent memory at checkout to keep it available.",
+              "The same private link opens a read-only memory for seven days.",
             ],
             [
               "Can I cancel my booking?",

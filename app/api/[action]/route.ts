@@ -1,9 +1,9 @@
 import { z, ZodError } from "zod";
 import { createHash, randomUUID } from "node:crypto";
-import { admin, checked, db, deny, HttpError, session, user } from "@/lib/db";
+import { admin, checked, db, deny, hasAdminAccess, HttpError, session, user } from "@/lib/db";
 import { owned, savePage, submitContent } from "@/lib/content";
 import { lookup, readShow, signed } from "@/lib/celebration";
-import { defaults, demoCheckout } from "@/lib/common";
+import { demoCheckout, istDay } from "@/lib/common";
 import { order, processRefund } from "@/lib/payment";
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ action: string }> };
@@ -20,30 +20,63 @@ async function read(action: string, url: URL) {
   const id = url.searchParams.get("id") ?? "";
   if (action === "calendar") {
     const day = z.iso.date().parse(url.searchParams.get("day"));
+    const today = istDay();
+    const lastDay = new Date(Date.parse(today + "T12:00:00Z") + 29 * 86400000)
+      .toISOString()
+      .slice(0, 10);
+    if (day < today || day > lastDay)
+      deny(400, "Choose a date within the next 30 days.");
     const start = Date.parse(day + "T00:00:00+05:30");
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL)
-      return { pricing: defaults, busy: [], now: Date.now(), preview: true };
+      return {
+        pricing: { base: 49900, weekend_multiplier: 1.25 },
+        busy: [],
+        blocked: [],
+        now: Date.now(),
+        preview: true,
+      };
     const d = db();
-    const [pricing, busy] = await Promise.all([
-      d.from("pricing").select("*").single(),
+    const [settings, busy, blocked] = await Promise.all([
+      d
+        .from("settings")
+        .select("key,value")
+        .in("key", ["booking_base_price_paise", "weekend_multiplier"]),
       d
         .from("bookings")
         .select("starts_at,ends_at,status,expires_at")
-        .lt("starts_at", new Date(start + 8 * 86400000).toISOString())
+        .lt("starts_at", new Date(start + 86400000).toISOString())
         .gt("ends_at", new Date(start).toISOString())
         .or(
           "status.eq.confirmed,and(status.eq.held,expires_at.gt." +
             new Date().toISOString() +
             ")",
         ),
+      d
+        .from("slots")
+        .select("starts_at")
+        .eq("is_blocked", true)
+        .gte("starts_at", new Date(start).toISOString())
+        .lt("starts_at", new Date(start + 86400000).toISOString()),
     ]);
+    const configured = new Map(
+      checked(settings).map(({ key, value }) => [key, value]),
+    );
+    const base = z.number().int().positive().safeParse(
+      configured.get("booking_base_price_paise"),
+    );
+    const weekendMultiplier = z.number().min(0.01).max(10).safeParse(
+      configured.get("weekend_multiplier"),
+    );
+    if (!base.success || !weekendMultiplier.success)
+      throw new Error("Booking price settings are missing or invalid.");
     return {
-      pricing: checked(pricing),
+      pricing: { base: base.data, weekend_multiplier: weekendMultiplier.data },
       busy: checked(busy).map(({ starts_at, ends_at, status }) => ({
         status,
         starts_at,
         ends_at,
       })),
+      blocked: checked(blocked).map(({ starts_at }) => starts_at),
       now: Date.now(),
       preview: false,
     };
@@ -63,13 +96,12 @@ async function read(action: string, url: URL) {
     const u = await user();
     return {
       email: u.email,
-      admin: checked(
-        await db().from("users").select("is_admin").eq("id", u.id).single(),
-      ).is_admin,
+      now: Date.now(),
+      admin: await hasAdminAccess(u),
       bookings: checked(
         await db()
           .from("bookings")
-          .select("*,pages(slug,guest_slug),payments(kind,status)")
+          .select("*,pages(slug,guest_slug,name,status,hidden),payments(kind,status)")
           .eq("buyer", u.id)
           .order("starts_at", { ascending: false }),
       ),
@@ -79,6 +111,7 @@ async function read(action: string, url: URL) {
     const p = await owned(z.uuid().parse(id));
     return {
       page: p,
+      now: Date.now(),
       media: await Promise.all(
         checked(
           await db()
@@ -95,6 +128,15 @@ async function read(action: string, url: URL) {
       music: checked(await db().from("music").select("*").eq("active", true)),
     };
   }
+  if (action === "admin-photo") {
+    await admin();
+    const file = checked(await db().from("media").select("path").eq("id", z.uuid().parse(id)).maybeSingle());
+    if (!file) deny(404, "Photo unavailable.");
+    return new Response(null, {
+      status: 302,
+      headers: { Location: await signed(file.path), "Cache-Control": "private, no-store" },
+    });
+  }
   if (action === "admin") {
     await admin();
     const d = db();
@@ -102,11 +144,10 @@ async function read(action: string, url: URL) {
       await Promise.all([
         d
           .from("pages")
-          .select("id,name,age,message,revision")
-          .eq("status", "pending")
-          .neq("name", ""),
-        d.from("wishes").select("id,author,body").eq("status", "pending"),
-        d.from("media").select("id,path").eq("status", "pending"),
+          .select("id,name,age,message,revision,status")
+          .order("created_at", { ascending: false }),
+        d.from("wishes").select("id,page,author,body,status").order("created_at", { ascending: false }),
+        d.from("media").select("id,page,wish,status").order("created_at", { ascending: false }),
         d
           .from("bookings")
           .select("id,starts_at,status,amount,is_demo")
@@ -128,9 +169,7 @@ async function read(action: string, url: URL) {
     return {
       pages: checked(pages),
       wishes: checked(wishes),
-      media: await Promise.all(
-        checked(files).map(async (f) => ({ ...f, url: await signed(f.path) })),
-      ),
+      media: checked(files),
       bookings: checked(bookings),
       reports: checked(reports),
       music: checked(music),
@@ -157,63 +196,15 @@ async function write(action: string, req: Request) {
   }
   const v = await req.json(),
     d = db();
-  if (action === "login" || action === "verify") {
-    await limit(req, action, 20);
-    const email = z.email().parse(v.email);
-    const auth = (await session()).auth;
-    const { error } =
-      action === "login"
-        ? await auth.signInWithOtp({
-            email,
-            options: { emailRedirectTo: new URL("/auth/callback", process.env.SITE_URL || req.url).href },
-          })
-        : await auth.verifyOtp({
-            email,
-            token: z
-              .string()
-              .regex(/^\d{6,10}$/)
-              .parse(v.code),
-            type: "email",
-          });
-    if (error?.code === "over_email_send_rate_limit" || error?.message.toLowerCase().includes("email rate limit"))
-      throw new HttpError(429, "The sign-in email quota is full. Check your inbox and spam for an existing link, or try again in about an hour.", 3600);
-    if (error?.status === 429)
-      throw new HttpError(429, "Too many sign-in attempts. Please wait before trying again.", 60);
-    if (error) deny(400, error.message);
-    return { ok: true };
-  }
   if (action === "logout") {
     await (await session()).auth.signOut();
     return { ok: true };
   }
   if (action === "reserve") {
-    const u = await user();
-    await limit(req, action, 15);
-    const p = z
-      .object({
-        start: z.iso.datetime(),
-        minutes: z.number().int().min(60).max(10080),
-        premium: z.boolean(),
-        memory: z.boolean(),
-        feature: z.boolean(),
-        expected: z.number().int().positive(),
-      })
-      .parse(v);
-    const r = await d.rpc(demoCheckout ? "reserve_demo" : "reserve", {
-      p_buyer: u.id,
-      p_start: p.start,
-      p_minutes: p.minutes,
-      p_premium: p.premium,
-      p_memory: p.memory,
-      p_feature: p.feature,
-      p_expected: p.expected,
-    });
-    if (r.error)
-      deny(
-        409,
-        "The time or price changed. Refresh the calendar and try again.",
-      );
-    return { id: r.data.id };
+    deny(
+      410,
+      "Refresh the calendar to reserve an hourly slot using the updated booking flow.",
+    );
   }
   if (action === "checkout") {
     const u = await user();
@@ -330,13 +321,37 @@ async function write(action: string, req: Request) {
   }
   if (action === "moderate") {
     const table = z.enum(["pages", "wishes", "media"]).parse(v.table);
-    let q = d
-      .from(table)
-      .update({ status: z.enum(["approved", "rejected"]).parse(v.status) })
-      .eq("id", z.uuid().parse(v.id))
-      .eq("status", "pending");
-    if (table === "pages") q = q.eq("revision", z.uuid().parse(v.revision));
-    if (!checked(await q.select("id")).length)
+    const status = z.enum(["approved", "rejected"]).parse(v.status);
+    const id = z.uuid().parse(v.id);
+    const changed =
+      table === "pages"
+        ? checked(
+            await d
+              .from("pages")
+              .update({ status })
+              .eq("id", id)
+              .eq("status", "pending")
+              .eq("revision", z.uuid().parse(v.revision))
+              .select("id"),
+          )
+        : table === "wishes"
+          ? checked(
+              await d
+                .from("wishes")
+                .update({ status })
+                .eq("id", id)
+                .eq("status", "pending")
+                .select("id"),
+            )
+          : checked(
+              await d
+                .from("media")
+                .update({ status })
+                .eq("id", id)
+                .eq("status", "pending")
+                .select("id"),
+            );
+    if (!changed.length)
       deny(409, "This item has changed. Refresh the queue.");
     return { ok: true };
   }
@@ -376,7 +391,9 @@ async function write(action: string, req: Request) {
 }
 async function handle(task: () => Promise<unknown>) {
   try {
-    return Response.json(await task(), {
+    const result = await task();
+    if (result instanceof Response) return result;
+    return Response.json(result, {
       headers: { "Cache-Control": "private, no-store" },
     });
   } catch (err) {

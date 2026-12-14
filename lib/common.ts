@@ -31,6 +31,17 @@ export const defaults = {
   feature: 19900,
 };
 export type Pricing = typeof defaults;
+export type SlotPricing = {
+  base: number;
+  weekend_multiplier: number;
+};
+export function slotQuote(start: string, pricing: SlotPricing) {
+  const ist = new Date(Date.parse(start) + 330 * 60000);
+  const weekend = [0, 6].includes(ist.getUTCDay());
+  return weekend
+    ? Math.round(pricing.base * pricing.weekend_multiplier)
+    : pricing.base;
+}
 export function quote(
   start: string,
   minutes: number,

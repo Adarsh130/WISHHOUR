@@ -2,6 +2,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import PhotoPicker from "./PhotoPicker";
+import ShareLink from "./ShareLink";
+import { when } from "@/lib/common";
 import { localDraft, type SpotlightDraft } from "@/lib/local-draft";
 import { api, message, pay } from "./client";
 async function compressed(file: File) {
@@ -125,7 +127,8 @@ export default function Editor({
       };
       if (guest) await upload(files[0]);
       else
-        for (const file of files) {
+        for (const [index, file] of files.entries()) {
+          M(`Uploading photo ${index + 1} of ${files.length}…`);
           await upload(file);
           P((current) => current.filter((x) => x !== file));
         }
@@ -137,7 +140,7 @@ export default function Editor({
       );
     } catch (e) {
       M(message(e));
-      if (!guest)
+      if (!guest && !draft)
         api("editor?id=" + id)
           .then(D)
           .catch(() => {});
@@ -148,13 +151,14 @@ export default function Editor({
   if (!data) return <p role="status">{msg || "Opening page…"}</p>;
   if (guest && !data.open) return <p>Contributions have closed.</p>;
   if (
-    !draft &&
+    !done && !draft &&
     !guest &&
-    Date.parse(data.page.bookings.starts_at) - Date.now() <= 7200000
+    Date.parse(data.page.bookings.starts_at) - data.now <= 7200000
   )
     return (
       <div className="panel form narrow">
         <h2>Page editing has closed.</h2>
+        {data.now < Date.parse(data.page.bookings.ends_at) && <>
         <p>
           Buyer edits close two hours before the start. Friends can add a wish
           and photo until the spotlight ends.
@@ -162,6 +166,8 @@ export default function Editor({
         <Link href={"/wish/" + data.page.guest_slug}>
           Open guest wish page →
         </Link>
+        </>}
+        <Link href="/dashboard">My bookings</Link>
       </div>
     );
   if (done)
@@ -219,17 +225,15 @@ export default function Editor({
             </>
           ) : null
         ) : (
-          <div className="buttons">
-            <Link
-              className="btn primary"
-              href={"/wish/" + data.page.guest_slug}
-            >
-              Open guest wish page
-            </Link>
-            <Link className="btn light" href="/dashboard">
-              Share celebration links
-            </Link>
-          </div>
+          <>
+            {!data.page.hidden && <>
+              <ShareLink path={"/wish/" + data.page.guest_slug} title="Open guest wish form"
+                hint="Invite friends to send a photo and a wish."/>
+              <ShareLink path={"/live/" + data.page.slug} title="Open private spotlight"
+                hint={"Send to the birthday person. Starts " + when(data.page.bookings.starts_at) + "."}/>
+            </>}
+            <Link className="btn light" href="/dashboard">My bookings</Link>
+          </>
         )}
       </div>
     );
@@ -243,10 +247,11 @@ export default function Editor({
         </p>
       )}
       {!guest && !draft && (
-        <p>
-          Add your favourite photos and write the wish they’ll see during their
-          spotlight.
-        </p>
+        <div className="booking-next">
+          <strong>Booking confirmed · {when(p.bookings.starts_at)}</strong>
+          <p>Edit until {when(new Date(Date.parse(p.bookings.starts_at) - 7200000).toISOString())}.
+            {" "}Only approved photos and wishes appear in the spotlight.</p>
+        </div>
       )}
       {!draft && !guest && savedDraft && (
         <button

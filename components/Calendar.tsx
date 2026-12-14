@@ -1,4 +1,5 @@
 "use client";
+
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
@@ -7,104 +8,149 @@ import {
   ChevronRight,
   Clock3,
 } from "lucide-react";
-import { defaults, demoCheckout, istDay, money, quote } from "@/lib/common";
+import { holdSlot } from "@/app/actions/booking";
+import {
+  demoCheckout,
+  istDay,
+  money,
+  slotQuote,
+  type SlotPricing,
+} from "@/lib/common";
 import { api, message } from "./client";
-const iso = (day: string, h: number) =>
+
+const iso = (day: string, hour: number) =>
   new Date(
-    day + "T" + String(h).padStart(2, "0") + ":00:00+05:30",
+    day + "T" + String(hour).padStart(2, "0") + ":00:00+05:30",
   ).toISOString();
-const shift = (day: string, n: number) =>
-  new Date(Date.parse(day + "T12:00:00Z") + n * 86400000)
+const shift = (day: string, amount: number) =>
+  new Date(Date.parse(day + "T12:00:00Z") + amount * 86400000)
     .toISOString()
     .slice(0, 10);
-const label = (h: number) => (h % 12 || 12) + ":00 " + (h < 12 ? "AM" : "PM");
+const label = (hour: number) =>
+  (hour % 12 || 12) + ":00 " + (hour < 12 ? "AM" : "PM");
+const defaultPricing: SlotPricing = { base: 49900, weekend_multiplier: 1.25 };
+
+type CalendarData = {
+  pricing: SlotPricing;
+  busy: { starts_at: string; ends_at: string; status: string }[];
+  blocked: string[];
+  now: number;
+  preview: boolean;
+};
+
 export default function Calendar() {
-  const [today, setToday] = useState(""),
-    [day, setDay] = useState(""),
-    [week, setWeek] = useState(""),
-    [hour, setHour] = useState<number | null>(null),
-    [minutes, setMinutes] = useState(60),
-    [custom, setCustom] = useState(false),
-    [extras, setExtras] = useState({
-      premium: false,
-      memory: false,
-      feature: false,
-    }),
-    [data, setData] = useState<{
-      pricing: typeof defaults;
-      busy: { starts_at: string; ends_at: string; status: string }[];
-      now: number;
-      preview: boolean;
-    } | null>(null),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+  const [today, setToday] = useState("");
+  const [day, setDay] = useState("");
+  const [week, setWeek] = useState("");
+  const [hour, setHour] = useState<number | null>(null);
+  const [data, setData] = useState<CalendarData | null>(null);
+  const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [busy, setBusy] = useState(false);
+
   useEffect(() => {
-    const d = istDay();
-    setToday(d);
-    setDay(d);
-    setWeek(d);
+    const currentDay = istDay();
+    setToday(currentDay);
+    setDay(currentDay);
+    setWeek(currentDay);
+
+    const pendingStart = sessionStorage.getItem("wishhour-pending-slot");
+    if (pendingStart) {
+      const parsed = Date.parse(pendingStart);
+      if (Number.isFinite(parsed)) {
+        const ist = new Date(parsed + 330 * 60000);
+        const pendingDay = ist.toISOString().slice(0, 10);
+        const pendingHour = ist.getUTCHours();
+        if (pendingDay >= currentDay && pendingDay <= shift(currentDay, 29)) {
+          setDay(pendingDay);
+          setWeek(pendingDay);
+          setHour(pendingHour);
+        }
+      }
+    }
   }, []);
+
   useEffect(() => {
     if (!day) return;
     let active = true;
-    setData(null);
-    setHour(null);
-    setError("");
-    const get = () =>
+    const refresh = () =>
       api("calendar?day=" + day)
-        .then((x) => {
-          if (active) setData(x);
+        .then((result: CalendarData) => {
+          if (active) {
+            setLoadError("");
+            setData(result);
+          }
         })
-        .catch((e) => {
-          if (active) setError(message(e));
+        .catch((cause) => {
+          if (active) setLoadError("We couldn’t refresh availability. " + message(cause));
         });
-    get();
-    const t = setInterval(get, 30000);
+
+    setData(null);
+    setLoadError("");
+    void refresh();
+    const timer = setInterval(refresh, 15000);
     return () => {
       active = false;
-      clearInterval(t);
+      clearInterval(timer);
     };
-  }, [day]);
-  const p = data?.pricing ?? defaults;
-  function availability(h: number) {
+  }, [day, retry]);
+
+  const pricing = data?.pricing ?? defaultPricing;
+  const lastDay = today ? shift(today, 29) : "";
+
+  function availability(selectedHour: number) {
     if (!data) return "Loading";
-    const s = Date.parse(iso(day, h));
-    if (s <= data.now) return "Past";
-    const overlap = data.busy.find(
-      (b) =>
-        Date.parse(b.starts_at) < s + minutes * 60000 &&
-        Date.parse(b.ends_at) > s,
+    const start = Date.parse(iso(day, selectedHour));
+    if (start <= data.now) return "Past";
+    if (data.blocked.some((slot) => Date.parse(slot) === start))
+      return "Blocked";
+    const booking = data.busy.find(
+      (item) => Date.parse(item.starts_at) < start + 3600000 && Date.parse(item.ends_at) > start,
     );
-    return overlap
-      ? overlap.status === "held"
-        ? "Held"
-        : "Booked"
-      : "Available";
+    if (!booking) return "Available";
+    return booking.status === "held" ? "Held" : "Booked";
   }
-  const blocked = (h: number) => availability(h) !== "Available";
-  const lastDay = today ? shift(today, 365) : "";
-  const amount = hour == null ? 0 : quote(iso(day, hour), minutes, p, extras);
+
   async function book() {
-    if (hour == null || blocked(hour)) return;
+    if (hour === null || !data || availability(hour) !== "Available" || busy)
+      return;
+
+    const start = iso(day, hour);
     setBusy(true);
     setError("");
+    sessionStorage.setItem("wishhour-pending-slot", start);
+
     try {
-      const choice = {
-        start: iso(day, hour),
-        minutes,
-        ...extras,
-        expected: amount,
-      };
-      sessionStorage.setItem("wishhour-choice", JSON.stringify(choice));
-      const b = await api("reserve", choice);
-      location.href = "/checkout/" + b.id;
-    } catch (e) {
-      if ((e as any).status === 401) location.href = "/login?next=booking";
-      else setError(message(e));
+      const result = await holdSlot(start);
+      if (!result.ok) {
+        setError(result.error);
+        if (result.signIn) location.assign("/login?next=booking");
+        else sessionStorage.removeItem("wishhour-pending-slot");
+        return;
+      }
+      sessionStorage.removeItem("wishhour-pending-slot");
+      location.assign("/checkout/" + result.booking.id);
+    } catch (cause) {
+      setError(message(cause));
     } finally {
       setBusy(false);
     }
   }
+
+  function selectDay(nextDay: string, moveWeek = true) {
+    if (busy || nextDay === day) return;
+    sessionStorage.removeItem("wishhour-pending-slot");
+    if (moveWeek) setWeek(nextDay);
+    setDay(nextDay);
+    setData(null);
+    setHour(null);
+    setError("");
+  }
+
+  const amount = hour === null ? 0 : slotQuote(iso(day, hour), pricing);
+  const unavailable = hour !== null && data && availability(hour) !== "Available";
+
   return (
     <div className="calendar">
       <div className="calendar-main">
@@ -112,7 +158,7 @@ export default function Calendar() {
           <h3>
             <CalendarDays size={19} />
             {week &&
-              new Date(week + "T12:00Z").toLocaleDateString("en-IN", {
+              new Date(week + "T12:00:00Z").toLocaleDateString("en-IN", {
                 month: "long",
                 year: "numeric",
                 timeZone: "UTC",
@@ -122,22 +168,16 @@ export default function Calendar() {
             <button
               aria-label="Previous week"
               disabled={week <= today}
-              onClick={() => {
-                const w = shift(week, -7) < today ? today : shift(week, -7);
-                setWeek(w);
-                setDay(w);
-              }}
+              onClick={() =>
+                selectDay(shift(week, -7) < today ? today : shift(week, -7))
+              }
             >
               <ChevronLeft size={16} />
             </button>
             <button
               aria-label="Next week"
               disabled={!week || shift(week, 7) > lastDay}
-              onClick={() => {
-                const w = shift(week, 7);
-                setWeek(w);
-                setDay(w);
-              }}
+              onClick={() => selectDay(shift(week, 7))}
             >
               <ChevronRight size={16} />
             </button>
@@ -149,11 +189,12 @@ export default function Calendar() {
                 min={today}
                 max={lastDay}
                 value={day}
-                onChange={(e) => {
-                  if (e.target.value >= today && e.target.value <= lastDay) {
-                    setWeek(e.target.value);
-                    setDay(e.target.value);
-                  }
+                onChange={(event) => {
+                  if (
+                    event.target.value >= today &&
+                    event.target.value <= lastDay
+                  )
+                    selectDay(event.target.value);
                 }}
               />
             </label>
@@ -161,52 +202,73 @@ export default function Calendar() {
         </div>
         <div className="dates">
           {week &&
-            Array.from({ length: 7 }, (_, i) => {
-              const d = shift(week, i);
+            Array.from({ length: 7 }, (_, index) => {
+              const date = shift(week, index);
               return (
                 <button
-                  key={d}
-                  disabled={d > lastDay}
-                  aria-pressed={d === day}
-                  className={d === day ? "selected" : ""}
-                  onClick={() => setDay(d)}
+                  key={date}
+                  disabled={date > lastDay}
+                  aria-pressed={date === day}
+                  className={date === day ? "selected" : ""}
+                  onClick={() => selectDay(date, false)}
                 >
                   <small>
-                    {new Date(d + "T12:00Z").toLocaleDateString("en-IN", {
+                    {new Date(date + "T12:00:00Z").toLocaleDateString("en-IN", {
                       weekday: "short",
                       timeZone: "UTC",
                     })}
                   </small>
-                  <strong>{d.slice(-2)}</strong>
+                  <strong>{date.slice(-2)}</strong>
                 </button>
               );
             })}
         </div>
         <div className="hour-title">
-          <h4>Start time</h4>
+          <h4>Start time · IST</h4>
           <span>
             <i /> Available <i className="busy-dot" /> Unavailable
           </span>
         </div>
+        {loadError && (
+          <div role="alert" className="notice">
+            {loadError} <button onClick={() => setRetry(v => v + 1)}>Retry</button>
+          </div>
+        )}
+        {data && !loadError && !Array.from({length: 24}, (_, i) => availability(i)).includes("Available") && (
+          <div role="status" className="notice">
+            No hours left on this date.{" "}
+            {day < lastDay && <button onClick={() => selectDay(shift(day, 1))}>See next day →</button>}
+          </div>
+        )}
         <div className="hours">
           {day &&
-            Array.from({ length: 24 }, (_, h) => (
-              <button
-                key={h}
-                disabled={blocked(h)}
-                aria-label={label(h) + ", " + availability(h)}
-                title={availability(h)}
-                className={hour === h ? "selected" : ""}
-                onClick={() => setHour(h)}
-              >
-                {label(h)}
-                {["Booked", "Held"].includes(availability(h)) && (
-                  <small>{availability(h)}</small>
-                )}
-              </button>
-            ))}
+            Array.from({ length: 24 }, (_, selectedHour) => {
+              const status = availability(selectedHour);
+              const unavailable = status !== "Available";
+              return (
+                <button
+                  key={selectedHour}
+                  disabled={unavailable || busy}
+                  aria-label={label(selectedHour) + ", " + status}
+                  title={status}
+                  className={hour === selectedHour ? "selected" : ""}
+                  aria-pressed={hour === selectedHour}
+                  onClick={() => {
+                    sessionStorage.removeItem("wishhour-pending-slot");
+                    setError("");
+                    setHour(selectedHour);
+                  }}
+                >
+                  {label(selectedHour)}
+                  {["Booked", "Held", "Blocked"].includes(status) && (
+                    <small>{status}</small>
+                  )}
+                </button>
+              );
+            })}
         </div>
       </div>
+
       <aside className="booking-summary">
         <div className="eyebrow">
           <Clock3 size={14} /> YOUR SPOTLIGHT
@@ -214,119 +276,63 @@ export default function Calendar() {
         <h3>{hour === null ? "Choose your hour" : label(hour) + " IST"}</h3>
         <p>
           {hour === null
-            ? "Select a date and time to start planning their birthday."
+            ? "Select a date and one-hour start time."
             : new Date(iso(day, hour)).toLocaleDateString("en-IN", {
                 dateStyle: "full",
                 timeZone: "Asia/Kolkata",
               })}
         </p>
-        <fieldset className="duration">
-          <legend>Spotlight duration</legend>
-          <div className="duration-options">
-            <button
-              type="button"
-              aria-pressed={!custom}
-              onClick={() => {
-                setCustom(false);
-                setMinutes(60);
-              }}
-            >
-              1 hour
-            </button>
-            <button
-              type="button"
-              aria-pressed={custom}
-              onClick={() => setCustom(true)}
-            >
-              Custom duration
-            </button>
-          </div>
-          {custom && (
-            <label>
-              Duration in minutes
-              <input
-                type="number"
-                min="60"
-                max="10080"
-                value={minutes || ""}
-                onChange={(e) =>
-                  setMinutes(
-                    Math.min(10080, Math.max(0, Number(e.target.value))),
-                  )
-                }
-              />
-              <small>60 minutes to 7 days. Extra minutes are prorated.</small>
-            </label>
-          )}
-        </fieldset>
-        {Object.entries({
-          premium: "Royal theme",
-          memory: "Permanent memory",
-          feature: "Public homepage feature",
-        }).map(([k, t]) => (
-          <label className="check" key={k}>
-            <input
-              type="checkbox"
-              checked={extras[k as keyof typeof extras]}
-              onChange={(e) => setExtras({ ...extras, [k]: e.target.checked })}
-            />
-            {t}
-            <small>+{money(p[k as keyof typeof extras])}</small>
-          </label>
-        ))}
         <div className="total">
-          <span>Total {hour !== null && <small>· {minutes} min</small>}</span>
-          <strong>{hour === null ? "—" : money(amount)}</strong>
+          <span>One-hour total</span>
+          <strong>{hour === null || !data || unavailable ? "—" : money(amount)}</strong>
         </div>
-        {hour !== null && (
+        {unavailable && <p role="alert">This hour is no longer available. Choose another start time.</p>}
+        {hour !== null && data && !unavailable && (
           <details className="quote-detail">
             <summary>Price details</summary>
             <p>
-              Base · {money(p.base)} per hour
+              Base price · {money(pricing.base)}
               <br />
-              Weekend · +{money(p.weekend)} per hour
-              <br />
-              Peak · +{money(p.peak)} per hour ({p.peak_start}:00–{p.peak_end}
-              :00 IST)
+              Weekend multiplier · {pricing.weekend_multiplier}×
             </p>
             <small>
-              Each minute uses the applicable rate. Selected add-ons are charged
-              once.
+              Weekend pricing applies to Saturday and Sunday in India Standard
+              Time.
             </small>
           </details>
         )}
-        {hour !== null && data && blocked(hour) && (
-          <p className="notice">
-            This duration overlaps an unavailable time. Choose a different start
-            or duration.
-          </p>
+        {demoCheckout && (
+          <small>
+            Demo checkout · ₹0 charged. You’ll have 20 minutes to confirm your
+            hour.
+          </small>
         )}
-        {hour !== null &&
+        {hour !== null && !unavailable &&
           data &&
-          Date.parse(iso(day, hour)) - data.now <= 7200000 && (
-            <p className="notice">
-              The buyer editor is closed for this hour. Guest wishes are still
-              available.
+          <p className="notice" role="status">
+            {Date.parse(iso(day, hour)) - data.now <= 7200000
+              ? "Guest wishes only. Choose a later hour to add your own photos and birthday message."
+              : "Add your photos and message after confirmation. Editing closes two hours before the start."}
             </p>
-          )}
+        }
+        {data?.preview && (
+          <small>Preview calendar · connect Supabase to hold a slot.</small>
+        )}
         <button
           className="btn primary"
           disabled={
             busy ||
+            !!loadError ||
             hour === null ||
-            minutes < 60 ||
-            !Number.isInteger(minutes) ||
-            blocked(hour)
+            !data ||
+            data.preview ||
+            availability(hour) !== "Available"
           }
           onClick={book}
         >
-          {busy ? "Reserving…" : demoCheckout ? "Continue to demo checkout" : "Continue to checkout"}{" "}
+          {busy ? "Holding hour…" : "Hold this hour"}
           <ArrowRight size={15} />
         </button>
-        {demoCheckout && <small>Demo booking · ₹0 charged. The selected time is reserved on this calendar.</small>}
-        {data?.preview && (
-          <small>Preview calendar · connect services to book.</small>
-        )}
         {error && (
           <p role="alert" className="error">
             {error}

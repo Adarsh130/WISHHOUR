@@ -9,11 +9,11 @@ declare
   next_b bookings;
 begin
   insert into auth.users(id) values(buyer_id);
-  price := slot_quote(start_time, 90, false, false, false);
-  b := reserve(buyer_id,start_time,90,false,false,false,price);
+  price := slot_quote(start_time, 60, false, false, false);
+  b := reserve(buyer_id,start_time,60,false,false,false,price);
   begin
-    perform reserve(buyer_id,start_time+interval '1 hour',60,false,false,false,slot_quote(start_time+interval '1 hour',60,false,false,false));
-    raise exception 'Overlapping reservation was accepted';
+    perform reserve(buyer_id,start_time,60,false,false,false,price);
+    raise exception 'Duplicate reservation was accepted';
   exception when exclusion_violation or unique_violation then null;
   end;
   update payments set order_id='test-order' where booking=b.id;
@@ -24,10 +24,10 @@ begin
   end if;
   perform cancel_booking(b.id,buyer_id);
   if (select status from payments where booking=b.id)<>'refund_due' then raise exception 'Cancellation did not queue refund'; end if;
-  b := reserve(buyer_id,start_time,90,false,false,false,price);
+  b := reserve(buyer_id,start_time,60,false,false,false,price);
   update bookings set expires_at=now()-interval '1 second' where id=b.id;
   update payments set order_id='late-order' where booking=b.id;
-  next_b := reserve(buyer_id,start_time,90,false,false,false,price);
+  next_b := reserve(buyer_id,start_time,60,false,false,false,price);
   perform capture('late-order','late-pay',price,'INR');
   if (select status from payments where booking=b.id)<>'refund_due' or exists(select from pages where id=b.id) then raise exception 'Late payment gained access'; end if;
   if (select status from bookings where id=next_b.id)<>'held' then raise exception 'Replacement hold lost'; end if;
