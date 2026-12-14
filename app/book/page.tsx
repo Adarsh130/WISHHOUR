@@ -4,7 +4,7 @@ import { requireUser } from "@/lib/db";
 export default async function Page() {
   await requireUser();
   return (
-    <Shell title="Find their birthday hour.">
+    <Shell title="Book a spotlight">
       <Calendar />
     </Shell>
   );

@@ -50,7 +50,7 @@ export default async function Home() {
           <div className="wrap hero-grid">
             <div className="hero-copy">
               <div className="eyebrow">
-                <span className="dash" /> THE BIRTHDAY SPOTLIGHT
+                <span className="dash" /> The birthday spotlight
               </div>
               <h1>
                 Their hour.
@@ -88,11 +88,11 @@ export default async function Home() {
                   alt="Cherry-topped birthday cake with a glowing candle"
                 />
                 <span className="preview-tag">
-                  <i /> SPOTLIGHT PREVIEW
+                  <i /> Spotlight preview
                 </span>
                 <div className="preview-bottom">
                   <div>
-                    <small>A BIRTHDAY SPOTLIGHT</small>
+                    <small>A birthday spotlight</small>
                     <h2>Mira’s birthday</h2>
                   </div>
                   <span className="play">
@@ -115,20 +115,20 @@ export default async function Home() {
           <div className="section-head">
             <div>
               <div className="eyebrow">
-                <CalendarDays size={14} /> SLOT CALENDAR
+                <CalendarDays size={14} /> Booking calendar
               </div>
               <h2>
                 Find their birthday hour<span>.</span>
               </h2>
             </div>
             <span className="timezone">
-              <Clock3 size={14} /> India Standard Time
+              <Clock3 size={14} /> India Standard Time (IST)
             </span>
           </div>
           <Calendar />
         </section>
         <section id="how" className="wrap lower">
-          <div className="eyebrow">HOW IT WORKS</div>
+          <div className="eyebrow">How it works</div>
           <h2>From a date to a surprise.</h2>
           <div className="steps">
             {[
@@ -163,15 +163,15 @@ export default async function Home() {
           <section className="wrap lower">
             <h2>In the spotlight</h2>
             {features.map((f) => (
-              <Link key={f.slug} href={"/live/" + f.slug}>
-                {f.name}’s birthday <ArrowUpRight />
+              <Link className="featured-spotlight" key={f.slug} href={"/live/" + f.slug}>
+                <span>{f.name}’s birthday</span> <ArrowUpRight size={16} aria-hidden="true" />
               </Link>
             ))}
           </section>
         )}
         <section id="pricing" className="wrap lower pricing">
           <div>
-            <div className="eyebrow">PRICING</div>
+            <div className="eyebrow">Pricing</div>
             <h2>One hour, from ₹{base / 100}.</h2>
             <p>
               Includes 15 photos, guest wishes, music and a seven-day memory.

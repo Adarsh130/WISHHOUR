@@ -271,7 +271,7 @@ export default function Calendar() {
 
       <aside className="booking-summary">
         <div className="eyebrow">
-          <Clock3 size={14} /> YOUR SPOTLIGHT
+          <Clock3 size={14} /> Your spotlight
         </div>
         <h3>{hour === null ? "Choose your hour" : label(hour) + " IST"}</h3>
         <p>
@@ -283,7 +283,7 @@ export default function Calendar() {
               })}
         </p>
         <div className="total">
-          <span>One-hour total</span>
+          <span>Total for one hour</span>
           <strong>{hour === null || !data || unavailable ? "—" : money(amount)}</strong>
         </div>
         {unavailable && <p role="alert">This hour is no longer available. Choose another start time.</p>}

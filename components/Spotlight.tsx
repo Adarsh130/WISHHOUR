@@ -192,22 +192,22 @@ export default function Spotlight({
       <section className="stage-copy">
         <div className="eyebrow">
           {demo
-            ? "DEMO SPOTLIGHT"
+            ? "Demo spotlight"
             : phase === "memory"
-              ? "BIRTHDAY MEMORY"
+              ? "Birthday memory"
               : phase === "countdown"
-                ? "THE SPOTLIGHT OPENS SOON"
-                : "LIVE BIRTHDAY SPOTLIGHT"}
+                ? "The spotlight opens soon"
+                : "Live birthday spotlight"}
           {show.age !== null &&
             phase !== "countdown" &&
-            " · TURNING " + show.age}
+            " · Turning " + show.age}
         </div>
         <h1>
           {phase === "countdown"
             ? "Counting down."
             : phase === "memory"
               ? "Thank you for celebrating"
-              : "Happy Birthday,"}
+              : "Happy birthday,"}
           <em>
             {show.name || "with love"}
             {phase === "live" ? "!" : "."}
@@ -255,7 +255,7 @@ export default function Spotlight({
           aria-hidden="true"
           initial={{ opacity: 1, y: 0 }}
           animate={{ opacity: 0, y: reduced ? 0 : -100 }}
-          transition={{ duration: 1.3 }}
+          transition={{ duration: reduced ? 0 : 1.3 }}
         >
           <Heart fill="currentColor" size={34} />
         </motion.div>
@@ -319,7 +319,7 @@ export default function Spotlight({
             Report this page
             <textarea name="reason" required minLength={3} maxLength={600} />
           </label>
-          <button className="btn primary">Send report</button>
+          <div className="dialog-actions"><button type="button" className="btn light" onClick={() => R(false)}>Cancel</button><button className="btn primary">Send report</button></div>
         </form>
       )}
       {error && (

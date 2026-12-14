@@ -7,7 +7,7 @@ export default async function Page({
 }) {
   const { slug } = await params;
   return (
-    <Shell title="Leave a birthday wish.">
+    <Shell title="Leave a birthday wish">
       <Editor id={slug} guest />
     </Shell>
   );

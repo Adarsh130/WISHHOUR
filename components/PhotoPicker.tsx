@@ -49,7 +49,7 @@ export default function PhotoPicker({
   return (
     <fieldset className="photo-picker" disabled={disabled}>
       <legend>
-        {limit === 1 ? "A photo with your wish" : "Birthday photos"}{" "}
+        {limit === 1 ? "Photo with your wish (optional)" : "Birthday photos"}{" "}
         <small>
           {files.length + uploaded} / {limit}
         </small>
@@ -66,7 +66,7 @@ export default function PhotoPicker({
         <strong>
           {files.length && limit === 1 ? "Replace photo" : "Choose photos"}
         </strong>
-        <small>Browse or drop images here · JPEG, PNG, WebP · 12 MB each</small>
+        <small>Choose or drop JPEG, PNG or WebP files up to 12 MB each.</small>
         <input
           type="file"
           multiple={limit > 1}

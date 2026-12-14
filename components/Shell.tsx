@@ -15,7 +15,7 @@ export function Nav() {
     <header>
       <div className="wrap nav">
         <Brand />
-        <nav>
+        <nav aria-label="Main navigation">
           <Link href="/#book">Book an hour</Link>
           <Link href="/studio">Photos & wishes</Link>
           <Link href="/#how">How it works</Link>
@@ -36,7 +36,7 @@ export function Footer() {
       <Brand />
       <span>Made for birthdays, wherever you are.</span>
       <Link href="/terms">
-        Terms & refunds <ArrowUpRight size={13} />
+        Terms and refunds <ArrowUpRight size={13} />
       </Link>
     </footer>
   );

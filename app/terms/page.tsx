@@ -1,7 +1,7 @@
 import { Shell } from "@/components/Shell";
 export default function Terms() {
   return (
-    <Shell title="Terms & refunds">
+    <Shell title="Terms and refunds">
       <article className="panel prose">
         <h2>Sharing a celebration</h2>
         <p>
@@ -25,8 +25,8 @@ export default function Terms() {
         </p>
         <h2>Bookings and refunds</h2>
         <p>
-          Prices are shown in INR before payment. Your selected interval is held
-          for ten minutes. A captured payment confirmed after the hold ends is
+          Prices are shown in INR before payment. We hold your selected hour
+          for up to 20 minutes. A captured payment confirmed after the hold ends is
           queued for a full refund. Cancel in My bookings at least 24 hours
           before the start for a full refund. Later bookings are ineligible for
           self-service cancellation.

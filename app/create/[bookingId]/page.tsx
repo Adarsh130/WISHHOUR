@@ -1,4 +1,5 @@
 import { Shell } from "@/components/Shell";
+import Link from "next/link";
 import { requireUser } from "@/lib/db";
 
 export default async function Page({
@@ -11,7 +12,8 @@ export default async function Page({
   return (
     <Shell title="Create your birthday page">
       <div className="panel form narrow">
-        <p>This page builder is available in Phase 5.</p>
+        <p>Open My bookings to find your spotlight and add photos and a birthday wish.</p>
+        <Link className="btn primary" href="/dashboard">Open My bookings</Link>
       </div>
     </Shell>
   );

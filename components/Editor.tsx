@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
+import ConfirmDialog, { type Confirmation } from "./ConfirmDialog";
 import PhotoPicker from "./PhotoPicker";
 import ShareLink from "./ShareLink";
 import { when } from "@/lib/common";
@@ -46,6 +47,7 @@ export default function Editor({
     [busy, B] = useState(false),
     [done, S] = useState(false),
     [tip, T] = useState(25);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [savedDraft, setSavedDraft] = useState<SpotlightDraft>();
   const [name, setName] = useState(""),
     [age, setAge] = useState(""),
@@ -148,7 +150,10 @@ export default function Editor({
       B(false);
     }
   }
-  if (!data) return <p role="status">{msg || "Opening page…"}</p>;
+  if (!data) return msg ? <div className="panel form narrow">
+    <p role="alert">Couldn’t open this form. {msg}</p>
+    <button className="btn light" onClick={() => location.reload()}>Try again</button>
+  </div> : <p role="status">Opening form…</p>;
   if (guest && !data.open) return <p>Contributions have closed.</p>;
   if (
     !done && !draft &&
@@ -274,28 +279,31 @@ export default function Editor({
         <button
           type="button"
           className="draft-clear"
-          onClick={async () => {
-            if (
-              !confirm("Delete this device’s saved draft and clear the editor?")
-            )
-              return;
-            try {
-              await localDraft("clear");
-              setSavedDraft(undefined);
-              setName("");
-              setAge("");
-              setWish("");
-              P([]);
-              M("Draft deleted.");
-            } catch (e) {
-              M(message(e));
-            }
-          }}
+          onClick={() => setConfirmation({
+            title: "Delete saved draft",
+            detail: "This clears the photos and birthday wish saved on this device.",
+            confirm: async () => {
+              try {
+                await localDraft("clear");
+                setSavedDraft(undefined);
+                setName("");
+                setAge("");
+                setWish("");
+                P([]);
+                M("Draft deleted.");
+              } catch (e) {
+                M(message(e));
+              }
+            },
+          })}
         >
           Delete saved draft
         </button>
       )}
-      {guest && <h2>A birthday wish {data.name ? "for " + data.name : ""}</h2>}
+      {guest && <div>
+        <h2>{data.name ? "A birthday wish for " + data.name : "Write your wish"}</h2>
+        <p>Your wish will appear once it’s approved. You can add one photo.</p>
+      </div>}
       <label>
         {guest ? "Your name" : "Birthday person’s name"}
         <input
@@ -308,7 +316,7 @@ export default function Editor({
       </label>
       {!guest && (
         <label>
-          Age
+          Age (optional)
           <input
             type="number"
             name="age"
@@ -352,7 +360,7 @@ export default function Editor({
                 "funny",
                 ...(p.bookings.premium ? ["royal"] : []),
               ].map((t) => (
-                <option key={t}>{t}</option>
+                <option key={t} value={t}>{t.charAt(0).toUpperCase() + t.slice(1)}</option>
               ))}
             </select>
           </label>
@@ -378,19 +386,23 @@ export default function Editor({
               <button
                 type="button"
                 disabled={busy}
-                onClick={async () => {
-                  if (!confirm("Remove this photo from your spotlight?"))
-                    return;
-                  B(true);
-                  try {
-                    await api("remove-photo", { id: m.id });
-                    D(await api("editor?id=" + id));
-                  } catch (e) {
-                    M(message(e));
-                  } finally {
-                    B(false);
-                  }
-                }}
+                className="btn light"
+                onClick={() => setConfirmation({
+                  title: "Remove photo",
+                  detail: "This photo will be removed from your spotlight.",
+                  confirm: async () => {
+                    B(true);
+                    try {
+                      await api("remove-photo", { id: m.id });
+                      D(await api("editor?id=" + id));
+                      M("Photo removed.");
+                    } catch (e) {
+                      M(message(e));
+                    } finally {
+                      B(false);
+                    }
+                  },
+                })}
               >
                 Remove
               </button>
@@ -400,14 +412,10 @@ export default function Editor({
       )}
 
       {!draft && (
-        <label className="check">
-          <input required type="checkbox" />I have permission to share this
-          content and agree to the{" "}
-          <a href="/terms" target="_blank">
-            terms
-          </a>
-          .
-        </label>
+        <div className="consent">
+          <label className="check"><input required type="checkbox" /> I have permission to share this content and agree to the terms.</label>
+          <Link href="/terms" target="_blank">Read the terms</Link>
+        </div>
       )}
       <button className="btn primary" disabled={busy}>
         {busy
@@ -419,6 +427,7 @@ export default function Editor({
               : "Submit photos & wish for review"}
       </button>
       <p role="status">{msg}</p>
+      <ConfirmDialog request={confirmation} close={() => setConfirmation(null)} />
     </form>
   );
 }

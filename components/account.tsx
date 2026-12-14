@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import ConfirmDialog, { type Confirmation } from "./ConfirmDialog";
+import { StatusBadge } from "./AdminTable";
 import ShareLink from "./ShareLink";
 import { api, message, pay } from "./client";
 import { when, money } from "@/lib/common";
@@ -50,6 +52,7 @@ export function Login() {
   );
 }
 export function Dashboard({ id }: { id?: string }) {
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [data, D] = useState<any>(),
     [error, F] = useState(""),
     [busy, B] = useState(false),
@@ -143,8 +146,9 @@ export function Dashboard({ id }: { id?: string }) {
                 );
               return (
                 <article className="panel form" key={b.id}>
-                  <div className="eyebrow">
-                    {b.is_demo && "Demo · "}{b.status === "held" && !held ? "expired" : b.status}
+                  <div className="booking-status">
+                    <StatusBadge status={b.status === "held" && !held ? "expired" : b.status} />
+                    {b.is_demo && <span className="status-badge">Demo</span>}
                   </div>
                   <h2>{when(b.starts_at)}</h2>
                   <p>
@@ -230,19 +234,17 @@ export function Dashboard({ id }: { id?: string }) {
                       {Date.parse(b.starts_at) - now >= 86400000 && (
                         <button
                           disabled={busy}
-                          onClick={() => {
-                            if (
-                              confirm(
-                                b.is_demo ? "Cancel this demo booking?" : "Cancel this booking and request a full refund?",
-                              )
-                            )
-                              run(async () => {
-                                await api("cancel", { id: b.id });
-                                await refresh();
-                              });
-                          }}
+                          className="btn light"
+                          onClick={() => setConfirmation({
+                            title: "Cancel booking",
+                            detail: b.is_demo ? "This releases your demo booking." : "This releases your booking and requests a full refund.",
+                            confirm: () => void run(async () => {
+                              await api("cancel", { id: b.id });
+                              await refresh();
+                            }),
+                          })}
                         >
-                          {b.is_demo ? "Cancel demo booking" : "Cancel for a full refund"}
+                          Cancel booking
                         </button>
                       )}
                     </>
@@ -262,6 +264,7 @@ export function Dashboard({ id }: { id?: string }) {
             })}
         </>
       )}
+      <ConfirmDialog request={confirmation} close={() => setConfirmation(null)} />
     </div>
   );
 }

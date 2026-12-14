@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, message } from "./client";
-import { when, money } from "@/lib/common";
+import AdminTable, { StatusBadge } from "./AdminTable";
+import ConfirmDialog, { type Confirmation } from "./ConfirmDialog";
+import { when, money, istDay } from "@/lib/common";
 type Submission = {
   id: string;
   page?: string;
@@ -30,11 +32,32 @@ function AdminPhoto({ id }: { id: string }) {
     />
   );
 }
+const groups = [
+  { label: "Content", tabs: ["Moderation", "Photos", "Wishes", "Reports"] },
+  { label: "Operations", tabs: ["Bookings", "Refunds"] },
+  { label: "Settings", tabs: ["Pricing", "Music"] },
+];
+const tabs = groups.flatMap(group => group.tabs);
+const tabId = (tab: string) => "admin-" + tab.toLowerCase();
+
 export default function Admin() {
   const [booking, setBooking] = useState("");
   const [filter, setFilter] = useState("all");
   const [saving, setSaving] = useState(false);
-  function openTab(tab: string, bookingId = "") {
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [pricingError, setPricingError] = useState("");
+  function openTab(tab: string, bookingId = "", focusPanel = false) {
+    const url = new URL(location.href);
+    url.searchParams.set("tab", tab.toLowerCase());
+    if (bookingId) url.searchParams.set("booking", bookingId);
+    else url.searchParams.delete("booking");
+    if (url.href !== location.href) history.pushState(null, "", url);
+    if (focusPanel) {
+      setMobileOpen(false);
+      requestAnimationFrame(() => document.getElementById("admin-panel")?.focus());
+    }
     T(tab);
     setBooking(bookingId);
     setFilter("all");
@@ -47,10 +70,19 @@ export default function Admin() {
     try {
       D(await api("admin"));
     } catch (e) {
-      M(message(e));
+      setFailed(true);
+      M("Couldn’t load admin data. Select Refresh to try again.");
     }
   }
   useEffect(() => {
+    const restore = () => {
+      const params = new URLSearchParams(location.search);
+      T(tabs.find(tab => tab.toLowerCase() === params.get("tab")) ?? "Moderation");
+      setBooking(params.get("booking") ?? "");
+      setFilter("all");
+    };
+    restore();
+    window.addEventListener("popstate", restore);
     load();
     const refresh = () => {
       if (document.visibilityState === "visible") void load();
@@ -58,6 +90,7 @@ export default function Admin() {
     const timer = setInterval(refresh, 30000);
     window.addEventListener("focus", refresh);
     return () => {
+      window.removeEventListener("popstate", restore);
       clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
@@ -66,9 +99,11 @@ export default function Admin() {
     setSaving(true);
     try {
       await api(action, body);
-      M("Saved.");
+      setFailed(false);
+      M("Changes saved.");
       await load();
     } catch (e) {
+      setFailed(true);
       M(message(e));
     } finally {
       setSaving(false);
@@ -96,55 +131,77 @@ export default function Admin() {
             (!booking || (item.page ?? item.id) === booking) &&
             (filter === "all" || item.status === filter),
         );
+  const counts: Record<string, number> = {
+    Moderation: pending.length, Photos: photos.length, Wishes: wishes.length + content.pages.length,
+    Reports: data?.reports.length ?? 0, Refunds: data?.refunds.length ?? 0,
+  };
+  const confirmed = (data?.bookings ?? []).filter((b: any) => b.status === "confirmed");
+  const stats = [
+    { label: "Recent bookings", value: data?.bookings.length },
+    { label: "Today’s spotlights (IST)", value: confirmed.filter((b: any) => istDay(new Date(b.starts_at)) === istDay()).length },
+    { label: "Confirmed booking value", value: money(confirmed.reduce((total: number, b: any) => total + (b.is_demo ? 0 : b.amount), 0)) },
+    { label: "Awaiting review", value: pending.length },
+  ];
+
   return (
-    <>
-      <p role="status">{msg}</p>
-      {data ? (
-        <>
-          <div className="tabs">
-            {[
-              "Moderation",
-              "Photos",
-              "Wishes",
-              "Bookings",
-              "Refunds",
-              "Reports",
-              "Pricing",
-              "Music",
-            ].map((t) => (
-              <button
-                className={t === tab ? "selected" : ""}
-                key={t}
-                aria-pressed={t === tab}
-                onClick={() =>
-                  openTab(
-                    t,
-                    gallery && ["Photos", "Wishes"].includes(t) ? booking : "",
-                  )
-                }
-              >
-                {t}{" "}
-                {t === "Photos"
-                  ? photos.length
-                  : t === "Wishes"
-                    ? wishes.length + content.pages.length
-                    : t === "Moderation"
-                      ? pending.length
-                      : ""}
-              </button>
-            ))}
-          </div>
-          <div className="panel form">
+    <div className="admin-layout">
+      <aside className="admin-sidebar">
+        <button type="button" className="btn light admin-toggle" aria-expanded={mobileOpen}
+          aria-controls="admin-sections" onClick={() => setMobileOpen(!mobileOpen)}>Admin sections</button>
+        <div id="admin-sections" className={mobileOpen ? "admin-sections is-open" : "admin-sections"}
+          role="tablist" aria-label="Admin sections" aria-orientation={mobileOpen ? "horizontal" : "vertical"}
+          onKeyDown={event => {
+            const index = tabs.indexOf(tab);
+            const next = ({ ArrowDown: (index + 1) % tabs.length, ArrowUp: (index + tabs.length - 1) % tabs.length,
+              ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length,
+              Home: 0, End: tabs.length - 1 } as Record<string, number>)[event.key];
+            if (next === undefined) return;
+            event.preventDefault();
+            openTab(tabs[next]);
+            const target = document.getElementById(tabId(tabs[next]));
+            target?.focus();
+            target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+          }}>
+          {groups.map(group => <div key={group.label} role="group" aria-label={group.label}>
+            <p aria-hidden="true">{group.label}</p>
+            {group.tabs.map(t => <button type="button" role="tab" key={t} id={tabId(t)}
+              aria-selected={t === tab} aria-controls="admin-panel" tabIndex={t === tab ? 0 : -1}
+              onClick={() => openTab(t, gallery && ["Photos", "Wishes"].includes(t) ? booking : "")}>
+              {t}{counts[t] !== undefined && <span className="admin-count">{counts[t]}</span>}
+            </button>)}
+          </div>)}
+        </div>
+      </aside>
+      <div className="admin-main">
+        <div className="admin-topbar"><h2>{tab}</h2>
+          <button type="button" className="btn light" onClick={() => { M(""); setFailed(false); void load(); }}>Refresh</button>
+        </div>
+        {msg && <div className="admin-toast">
+          <p role={failed ? "alert" : "status"}>{msg}</p>
+          <button className="btn light" onClick={() => M("")}>Dismiss</button>
+        </div>}
+        {data && <dl className="admin-stats" aria-label="Summary of loaded records">
+          {stats.map(stat => <div className="panel" key={stat.label}><dt>{stat.label}</dt><dd>{stat.value}</dd></div>)}
+        </dl>}
+        <section id="admin-panel" role="tabpanel" aria-labelledby={tabId(tab)} tabIndex={0} className="panel form">
+          {data ? <>
             {(gallery || tab === "Moderation") && (
               <>
-                <div className="buttons">
+                <div className="admin-filters">
                   {gallery && (
                     <>
                       <label>
                         Celebration
                         <select
                           value={booking}
-                          onChange={(e) => setBooking(e.target.value)}
+                          onChange={event => {
+                            const value = event.target.value;
+                            setBooking(value);
+                            const url = new URL(location.href);
+                            if (value) url.searchParams.set("booking", value);
+                            else url.searchParams.delete("booking");
+                            history.replaceState(null, "", url);
+                          }}
                         >
                           <option value="">All celebrations</option>
                           {pages.map((page) => {
@@ -176,9 +233,7 @@ export default function Admin() {
                       </label>
                     </>
                   )}
-                  <button className="btn light" onClick={() => void load()}>
-                    Refresh
-                  </button>
+
                 </div>
                 {!visible.length && (
                   <p>
@@ -204,7 +259,7 @@ export default function Admin() {
                               : item.wish
                                 ? "Guest photo"
                                 : "Buyer photo"}{" "}
-                          · {item.status}
+                          <StatusBadge status={item.status} />
                         </small>
                         <h3>
                           {page?.name || "Birthday spotlight"}
@@ -221,14 +276,17 @@ export default function Admin() {
                                 key={status}
                                 disabled={saving}
                                 className="btn light"
-                                onClick={() =>
-                                  act("moderate", {
-                                    table,
-                                    id: item.id,
-                                    revision: item.revision,
-                                    status,
-                                  })
-                                }
+                                onClick={() => {
+                                  const submit = () => void act("moderate", {
+                                    table, id: item.id, revision: item.revision, status,
+                                  });
+                                  if (status === "approved") submit();
+                                  else setConfirmation({
+                                    title: "Reject submission",
+                                    detail: "This submission will stay hidden from the spotlight.",
+                                    confirm: submit,
+                                  });
+                                }}
                               >
                                 {status === "approved" ? "Approve" : "Reject"}
                               </button>
@@ -241,85 +299,42 @@ export default function Admin() {
                 </div>
               </>
             )}
-            {tab === "Bookings" &&
-              data.bookings.map((b: any) => (
-                <article className="queue" key={b.id}>
-                  <p>
-                    {b.is_demo && "Demo · "}
-                    {when(b.starts_at)} · {money(b.amount)} · {b.status}
-                  </p>
-                  <small>{b.id}</small>
-                  {pages.some((p) => p.id === b.id) && (
-                    <div className="buttons">
-                      <button
-                        className="btn light"
-                        onClick={() => openTab("Photos", b.id)}
-                      >
-                        Photos ({photos.filter((m) => m.page === b.id).length})
-                      </button>
-                      <button
-                        className="btn light"
-                        onClick={() => openTab("Wishes", b.id)}
-                      >
-                        Wishes (
-                        {wishes.filter((w) => w.page === b.id).length +
-                          content.pages.filter((p) => p.id === b.id).length}
-                        )
-                      </button>
-                    </div>
-                  )}
-                </article>
-              ))}
-            {tab === "Refunds" && (
-              <>
-                <p>
-                  Eligible cancellations and late captures enter the refund
-                  queue automatically.
-                </p>
-                {data.refunds.map((r: any) => (
-                  <p key={r.id}>
-                    {money(r.amount)} · {r.status} · {r.id}{" "}
-                    {r.status === "refund_due" && (
-                      <button
-                        className="btn light"
-                        onClick={() => act("refund", { id: r.id })}
-                      >
-                        Process refund
-                      </button>
-                    )}
-                  </p>
-                ))}
-              </>
-            )}
-            {tab === "Reports" &&
-              (data.reports.length ? (
-                data.reports.map((r: any) => (
-                  <article key={r.id}>
-                    <p>{r.reason}</p>
-                    <small>
-                      Page {r.page} · {when(r.created_at)}
-                    </small>
-                    <div className="buttons">
-                      <a href={"/live/" + r.pages.slug} target="_blank">
-                        Open reported page
-                      </a>
-                      <button
-                        className="btn light"
-                        onClick={() =>
-                          act("visibility", {
-                            id: r.page,
-                            hidden: !r.pages.hidden,
-                          })
-                        }
-                      >
-                        {r.pages.hidden ? "Restore page" : "Hide page"}
-                      </button>
-                    </div>
-                  </article>
-                ))
-              ) : (
-                <p>No reports received.</p>
-              ))}
+            {tab === "Bookings" && <AdminTable key={tab} title="Bookings" empty="No bookings yet. New bookings will appear here."
+              rows={data.bookings.map((b: any) => ({
+                id: b.id, label: when(b.starts_at), detail: (b.is_demo ? "Demo · " : "") + b.id,
+                status: b.status, order: Date.parse(b.starts_at), amount: b.amount,
+                displayAmount: money(b.amount),
+                actions: pages.some(page => page.id === b.id) && <>
+                  <button className="btn light" onClick={() => openTab("Photos", b.id, true)}>
+                    Photos ({photos.filter(photo => photo.page === b.id).length})
+                  </button>
+                  <button className="btn light" onClick={() => openTab("Wishes", b.id, true)}>
+                    Wishes ({wishes.filter(wish => wish.page === b.id).length + content.pages.filter(page => page.id === b.id).length})
+                  </button>
+                </>,
+              }))} />}
+            {tab === "Refunds" && <AdminTable key={tab} title="Refunds" empty="No refunds in the queue."
+              rows={data.refunds.map((r: any, index: number) => ({
+                id: r.id, label: "Refund " + r.id.slice(0, 8), detail: r.id, order: -index,
+                status: r.status, amount: r.amount, displayAmount: money(r.amount),
+                actions: r.status === "refund_due" && <button className="btn light" disabled={saving}
+                  onClick={() => setConfirmation({ title: "Process refund", detail: "Send the " + money(r.amount) + " refund for this payment.",
+                    confirm: () => void act("refund", { id: r.id }) })}>Process refund</button>,
+              }))} />}
+            {tab === "Reports" && <AdminTable key={tab} title="Reports" empty="No reports received."
+              rows={data.reports.map((r: any) => ({
+                id: r.id, label: r.reason, detail: when(r.created_at) + " · " + r.page,
+                order: Date.parse(r.created_at), status: r.pages?.hidden ? "hidden" : "visible",
+                actions: r.pages && <>
+                  <a className="btn light" href={"/live/" + r.pages.slug} target="_blank" rel="noreferrer">Open page</a>
+                  <button className="btn light" disabled={saving} onClick={() => {
+                    const update = () => void act("visibility", { id: r.page, hidden: !r.pages.hidden });
+                    if (r.pages.hidden) update();
+                    else setConfirmation({ title: "Hide spotlight", detail: "Viewers won’t be able to open this spotlight.", confirm: update });
+                  }}>{r.pages.hidden ? "Restore spotlight" : "Hide spotlight"}</button>
+                </>,
+              }))} />}
+            {tab === "Music" && !data.music.length && <p>No music tracks are available.</p>}
             {tab === "Music" &&
               data.music.map((m: any) => (
                 <label className="check" key={m.id}>
@@ -336,10 +351,15 @@ export default function Admin() {
               ))}
             {tab === "Pricing" && (
               <form
-                className="form"
+                className="form admin-pricing"
                 onSubmit={(e) => {
                   e.preventDefault();
                   const f = new FormData(e.currentTarget);
+                  if (Number(f.get("peak_end")) <= Number(f.get("peak_start"))) {
+                    setPricingError("Peak end must be later than peak start.");
+                    return;
+                  }
+                  setPricingError("");
                   act(
                     "pricing",
                     Object.fromEntries(
@@ -353,15 +373,18 @@ export default function Admin() {
                   );
                 }}
               >
+                <p>Enter amounts in rupees and hours in IST (24-hour clock).</p>
+                <div className="admin-filters">
                 {Object.entries(data.pricing)
                   .filter(([k]) => k !== "id")
                   .map(([k, v]) => (
                     <label key={k}>
-                      {k.replace("_", " ")}{" "}
+                      {k.charAt(0).toUpperCase() + k.slice(1).replaceAll("_", " ")}{" "}
                       {k.startsWith("peak_") ? "(hour IST)" : "(₹)"}
                       <input
                         type="number"
-                        min={0}
+                        min={k === "base" ? 0.01 : k === "peak_end" ? 1 : 0}
+                        max={k === "peak_start" ? 23 : k === "peak_end" ? 24 : 100000}
                         step={k.startsWith("peak_") ? 1 : 0.01}
                         name={k}
                         defaultValue={
@@ -371,14 +394,20 @@ export default function Admin() {
                       />
                     </label>
                   ))}
-                <button className="btn primary">Save pricing</button>
+                </div>
+                {pricingError && <p className="error" role="alert">{pricingError}</p>}
+                <div className="dialog-actions">
+                  <button type="reset" className="btn light" onClick={() => setPricingError("")}>Cancel edits</button>
+                  <button className="btn primary" disabled={saving}>Save pricing</button>
+                </div>
               </form>
             )}
-          </div>
-        </>
-      ) : (
-        !msg && <p>Loading administration…</p>
-      )}
-    </>
+          </> : !failed && <div className="admin-skeleton" role="status">
+            <span>Loading admin data…</span><i /><i /><i />
+          </div>}
+        </section>
+      </div>
+      <ConfirmDialog request={confirmation} close={() => setConfirmation(null)} />
+    </div>
   );
 }
